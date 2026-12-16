@@ -1,14 +1,21 @@
 # MIT Calculator
 
-## Quy tắc tính toán
+Ứng dụng phân tích nhiệt độ các khoang theo thời gian từ file Excel.
 
-- Với `n` khoang yêu cầu, chỉ xét `n` khoang cuối. Ví dụ `n = 3` thì xét `C9`, `C10`, `C11`.
-- Mỗi dòng dữ liệu là 1 phút. Một phút được tính là đạt khi **tất cả** các khoang đang xét đều `>= 60°C`.
-- Không có dữ liệu thì không tính. Khoảng trống thời gian không được nội suy hay tự điền.
-- **Số phút đạt yêu cầu** = số phút (số dòng dữ liệu) đạt điều kiện.
-- **Khối lượng** = `Hệ số × Số phút đạt yêu cầu / 60`.
-- Kết quả theo từng ngày được tính theo đúng quy tắc trên cho từng ngày có dữ liệu; tổng các ngày bằng kết quả tổng.
+## Chức năng
 
-Ví dụ: `Hệ số = 2000`, `Số khoang yêu cầu = 3`, số phút đạt yêu cầu là `4.137` thì:
+- Nhập file Excel (`.xlsx`, `.xlsm`) bằng cách kéo & thả vào cửa sổ hoặc dùng nút **Nhập dữ liệu** / **Chọn file Excel**.
+- Vẽ biểu đồ nhiệt độ `C1`…`C11` theo thời gian, làm nổi bật các khoang đang xét.
+- Di chuột trên biểu đồ để xem crosshair, thời điểm, nhiệt độ và giá trị các khoang.
+- Kéo chuột chọn vùng để zoom cả trục thời gian và trục nhiệt độ; nháy đúp hoặc nhấn `Esc` để xem toàn bộ.
+- Nhập **Hệ số** và **Số khoang yêu cầu**; tự động tính **Số phút đạt yêu cầu**, **Khối lượng** và bảng kết quả **theo từng ngày**.
 
-`Khối lượng = 2000 × 4.137 / 60 = 137.900`
+## Hướng dẫn sử dụng
+
+1. Tải và chạy `MIT Calculator.exe` trong mục **Releases** (hoặc chạy `python app.py` nếu dùng mã nguồn).
+2. Nhập dữ liệu: kéo & thả file Excel vào cửa sổ, hoặc nhấn **Nhập dữ liệu** / **Chọn file Excel**. Khi mở lên chương trình chưa có dữ liệu.
+3. Nhập **Hệ số** (ví dụ `2000`) và **Số khoang yêu cầu** (ví dụ `3`). Kết quả tổng và bảng theo từng ngày sẽ tự cập nhật.
+4. Di chuột lên biểu đồ để xem giá trị; kéo chuột để zoom; nháy đúp, nhấn `Esc` hoặc nút **Xem toàn bộ** để trở về ban đầu.
+5. Muốn đổi dữ liệu, chỉ cần nhập file Excel mới.
+
+File Excel cần có cột `Time` và các cột `C1`, `C2`, …
