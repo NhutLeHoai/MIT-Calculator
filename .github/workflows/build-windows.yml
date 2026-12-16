@@ -1,0 +1,174 @@
+name: Build Windows EXE
+
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Tag để tạo GitHub Release (để trống nếu chỉ muốn build artifact)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows-exe:
+    name: Build single-file EXE
+    runs-on: windows-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: |
+            requirements.txt
+            requirements-build.txt
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-build.txt
+
+      - name: Build single-file EXE
+        shell: pwsh
+        run: |
+          python -m PyInstaller `
+            --noconfirm `
+            --clean `
+            --onefile `
+            --windowed `
+            --name "MIT Calculator" `
+            --icon "Icon.ico" `
+            --add-data "Icon.png;." `
+            app.py
+
+      - name: Verify EXE and write build info
+        shell: pwsh
+        run: |
+          $exe = "dist/MIT Calculator.exe"
+          if (-not (Test-Path -LiteralPath $exe)) {
+            throw "Không tìm thấy file: $exe"
+          }
+          $item = Get-Item -LiteralPath $exe
+          $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+          "### MIT Calculator EXE" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          "- Dung lượng: $([math]::Round($item.Length / 1MB, 2)) MB" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          "- SHA-256: ``$hash``" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Smoke test EXE
+        shell: pwsh
+        run: |
+          $exe = Join-Path (Get-Location) "dist/MIT Calculator.exe"
+          Start-Process -FilePath $exe | Out-Null
+          try {
+            $deadline = (Get-Date).AddSeconds(40)
+            $title = $null
+            while ((Get-Date) -lt $deadline) {
+              $procs = @(Get-Process -Name "MIT Calculator" -ErrorAction SilentlyContinue)
+              if ($procs.Count -eq 0) {
+                throw "Tiến trình đã thoát ngay khi khởi động."
+              }
+              $window = $procs |
+                Where-Object { $_.MainWindowTitle -like "MIT Calculator*" } |
+                Select-Object -First 1
+              if ($window) {
+                $title = $window.MainWindowTitle
+                break
+              }
+              Start-Sleep -Milliseconds 500
+            }
+            if (-not $title) {
+              throw "Không thấy cửa sổ 'MIT Calculator' sau 40 giây."
+            }
+            "Smoke test OK: cửa sổ '$title' đã mở." |
+              Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+          finally {
+            Get-Process -Name "MIT Calculator" -ErrorAction SilentlyContinue |
+              Stop-Process -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MIT-Calculator-Windows
+          path: "dist/MIT Calculator.exe"
+          if-no-files-found: error
+          retention-days: 30
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build-windows-exe
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.event.inputs.release_tag != '') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - name: Resolve release tag
+        id: release_tag
+        shell: bash
+        env:
+          INPUT_TAG: ${{ github.event.inputs.release_tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" = "tag" ]; then
+            tag="$REF_NAME"
+          else
+            tag="$INPUT_TAG"
+          fi
+          tag="$(printf '%s' "$tag" | tr -d '[:space:]')"
+          if [ -z "$tag" ]; then
+            echo "::error::Không xác định được tag release."
+            exit 1
+          fi
+          echo "name=$tag" >> "$GITHUB_OUTPUT"
+          echo "Tag release: \`$tag\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Download EXE artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: MIT-Calculator-Windows
+          path: release-assets
+
+      - name: Prepare release asset
+        shell: bash
+        run: |
+          cp "release-assets/MIT Calculator.exe" "MIT-Calculator.exe"
+          ls -lh "MIT-Calculator.exe"
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release_tag.outputs.name }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "MIT-Calculator.exe" --clobber
+          else
+            gh release create "$TAG" "MIT-Calculator.exe" \
+              --title "MIT Calculator $TAG" \
+              --target "$TARGET_SHA" \
+              --generate-notes
+          fi
+          release_url="$(gh release view "$TAG" --json url -q .url)"
+          echo "### GitHub Release" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Tag: \`$TAG\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Asset: \`MIT-Calculator.exe\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- URL: $release_url" >> "$GITHUB_STEP_SUMMARY"
