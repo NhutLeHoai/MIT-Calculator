@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import os
+import queue
 import sys
+import threading
 import tkinter as tk
+import webbrowser
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Any
 
+import updater
 from chart import TemperatureChart
 from file_drop import FileDropTarget
+from version import __version__
 from core import (
     THRESHOLD_C,
     DataError,
@@ -86,6 +92,20 @@ class AnalysisApp:
         self.chart: TemperatureChart | None = None
         self._drop_target: FileDropTarget | None = None
 
+        # Trạng thái cập nhật tự động.
+        self._update_events: queue.Queue[tuple[Any, ...]] = queue.Queue()
+        self._update_check_running = False
+        self._update_download_running = False
+        self._available_update: updater.UpdateInfo | None = None
+        self._downloaded_update: tuple[str, Path] | None = None
+        self._update_cancel_event: threading.Event | None = None
+        self._update_button: ttk.Button | None = None
+        self._prompt_dialog: tk.Toplevel | None = None
+        self._progress_dialog: tk.Toplevel | None = None
+        self._progress_bar: ttk.Progressbar | None = None
+        self._progress_label: tk.Label | None = None
+        self._cancel_button: ttk.Button | None = None
+
         self._configure_window()
         self._load_logo()
         self._configure_styles()
@@ -96,6 +116,9 @@ class AnalysisApp:
         self.root.update_idletasks()
         self._drop_target = FileDropTarget(self.root, self._on_files_dropped)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+        self._poll_update_events()
+        self.root.after(1200, self._auto_check_updates)
 
     # --------------------------------------------------------------- cửa sổ
     def _configure_window(self) -> None:
@@ -216,6 +239,16 @@ class AnalysisApp:
         )
 
         style.configure(
+            "Accent.Horizontal.TProgressbar",
+            troughcolor="#e2e8f0",
+            background=ACCENT,
+            bordercolor="#e2e8f0",
+            lightcolor=ACCENT,
+            darkcolor=ACCENT,
+            thickness=12,
+        )
+
+        style.configure(
             "Days.Treeview",
             background=CARD,
             fieldbackground=CARD,
@@ -316,6 +349,14 @@ class AnalysisApp:
             style="Primary.TButton",
             command=self._choose_file,
         ).pack(side="right", padx=(12, 0))
+        self._update_button = ttk.Button(
+            inner,
+            text="Kiểm tra cập nhật",
+            style="Ghost.TButton",
+            command=self._manual_check_updates,
+        )
+        self._update_button.pack(side="right")
+        self._refresh_update_button()
 
     def _build_empty_state(self, parent: tk.Frame) -> None:
         card = tk.Frame(parent, bg=CARD, highlightthickness=1, highlightbackground=BORDER)
@@ -739,6 +780,8 @@ class AnalysisApp:
         return True
 
     def _on_close(self) -> None:
+        if self._update_cancel_event is not None:
+            self._update_cancel_event.set()
         if self._drop_target is not None:
             self._drop_target.close()
         self.root.destroy()
@@ -869,6 +912,445 @@ class AnalysisApp:
         )
         self.readout_main.configure(text=main_text, fg=TEXT)
         self.readout_values.configure(text=values_text, fg="#334155")
+
+    # --------------------------------------------------------------- cập nhật
+    @staticmethod
+    def _window_exists(window: tk.Toplevel | None) -> bool:
+        if window is None:
+            return False
+        try:
+            return bool(window.winfo_exists())
+        except tk.TclError:
+            return False
+
+    def _refresh_update_button(self) -> None:
+        button = self._update_button
+        if button is None:
+            return
+        try:
+            if self._available_update is not None:
+                button.configure(text=f"Cập nhật v{self._available_update.version}")
+            else:
+                button.configure(text="Kiểm tra cập nhật")
+        except tk.TclError:
+            pass
+
+    def _set_update_button_busy(self, busy: bool, text: str | None = None) -> None:
+        button = self._update_button
+        if button is None:
+            return
+        try:
+            if busy:
+                if text is None:
+                    text = (
+                        f"Cập nhật v{self._available_update.version}"
+                        if self._available_update is not None
+                        else "Kiểm tra cập nhật"
+                    )
+                button.configure(state="disabled", text=text)
+            else:
+                button.configure(state="normal")
+                self._refresh_update_button()
+        except tk.TclError:
+            pass
+
+    def _poll_update_events(self) -> None:
+        try:
+            while True:
+                event = self._update_events.get_nowait()
+                self._handle_update_event(event)
+        except queue.Empty:
+            pass
+        try:
+            self.root.after(80, self._poll_update_events)
+        except tk.TclError:
+            pass
+
+    def _auto_check_updates(self) -> None:
+        if (
+            self._update_check_running
+            or self._update_download_running
+            or self._available_update is not None
+        ):
+            return
+        self._start_update_check(silent=True)
+
+    def _manual_check_updates(self) -> None:
+        if self._window_exists(self._progress_dialog):
+            self._progress_dialog.lift()
+            return
+        if self._window_exists(self._prompt_dialog):
+            self._prompt_dialog.lift()
+            return
+        if self._available_update is not None:
+            self._prompt_update(self._available_update)
+            return
+        if self._update_check_running:
+            return
+        self._start_update_check(silent=False)
+
+    def _start_update_check(self, silent: bool) -> None:
+        self._update_check_running = True
+        self._set_update_button_busy(True, None if silent else "Đang kiểm tra...")
+
+        def worker() -> None:
+            try:
+                updater.cleanup_stale_update_dirs()
+                info = updater.check_for_update(__version__)
+            except updater.UpdateError as exc:
+                self._update_events.put(("check_done", silent, None, str(exc)))
+                return
+            except Exception as exc:  # noqa: BLE001
+                self._update_events.put(("check_done", silent, None, f"Lỗi không xác định: {exc}"))
+                return
+            self._update_events.put(("check_done", silent, info, None))
+
+        threading.Thread(target=worker, name="update-check", daemon=True).start()
+
+    def _handle_update_event(self, event: tuple[Any, ...]) -> None:
+        kind = event[0]
+        if kind == "check_done":
+            _, silent, info, error = event
+            self._update_check_running = False
+            self._set_update_button_busy(False)
+            if error:
+                if not silent:
+                    messagebox.showwarning("Kiểm tra cập nhật", str(error), parent=self.root)
+                return
+            if info is None:
+                self._available_update = None
+                self._refresh_update_button()
+                if not silent:
+                    messagebox.showinfo(
+                        "Kiểm tra cập nhật",
+                        f"Bạn đang dùng phiên bản mới nhất (v{__version__}).",
+                        parent=self.root,
+                    )
+                return
+            self._available_update = info
+            self._refresh_update_button()
+            self._prompt_update(info)
+        elif kind == "download_progress":
+            _, downloaded, total = event
+            self._update_download_progress(int(downloaded), int(total))
+        elif kind == "download_done":
+            _, info, path, error, cancelled = event
+            self._finish_download(info, path, error, cancelled)
+
+    def _center_dialog(self, dialog: tk.Toplevel) -> None:
+        dialog.update_idletasks()
+        width = dialog.winfo_reqwidth()
+        height = dialog.winfo_reqheight()
+        x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - width) // 2)
+        y = self.root.winfo_rooty() + max(0, (self.root.winfo_height() - height) // 2)
+        dialog.geometry(f"+{x}+{y}")
+
+    def _close_prompt(self) -> None:
+        dialog = self._prompt_dialog
+        self._prompt_dialog = None
+        if self._window_exists(dialog):
+            dialog.destroy()
+
+    def _prompt_update(self, info: updater.UpdateInfo) -> None:
+        if self._window_exists(self._prompt_dialog):
+            self._prompt_dialog.lift()
+            self._prompt_dialog.focus_force()
+            return
+
+        frozen = updater.is_frozen_app()
+        dialog = tk.Toplevel(self.root)
+        self._prompt_dialog = dialog
+        dialog.title("Có bản cập nhật mới")
+        dialog.configure(bg=CARD)
+        dialog.resizable(False, False)
+        dialog.transient(self.root)
+        dialog.protocol("WM_DELETE_WINDOW", self._close_prompt)
+
+        body = tk.Frame(dialog, bg=CARD)
+        body.pack(padx=26, pady=20)
+        if self._logo_photo is not None:
+            tk.Label(body, image=self._logo_photo, bg=CARD, bd=0).pack(pady=(0, 8))
+        tk.Label(
+            body,
+            text=f"Đã có phiên bản mới v{info.version}",
+            font=(FONT, 15, "bold"),
+            fg=TEXT,
+            bg=CARD,
+        ).pack()
+        if frozen:
+            message = (
+                f"Bạn đang dùng phiên bản v{__version__}.\n"
+                f"Bạn có muốn cập nhật lên v{info.version} không?"
+            )
+        else:
+            message = (
+                f"Bạn đang dùng phiên bản v{__version__} (chạy từ mã nguồn).\n"
+                "Chương trình chỉ tự cập nhật khi chạy bằng file exe.\n"
+                "Bạn có thể tải bản mới từ trang Releases."
+            )
+        tk.Label(
+            body,
+            text=message,
+            font=(FONT, 10),
+            fg="#334155",
+            bg=CARD,
+            justify="center",
+        ).pack(pady=(8, 0))
+        if info.release_url:
+            link = tk.Label(
+                body,
+                text="Xem thông tin bản phát hành",
+                font=(FONT, 9, "underline"),
+                fg=ACCENT,
+                bg=CARD,
+                cursor="hand2",
+            )
+            link.pack(pady=(7, 0))
+            link.bind("<Button-1>", lambda _event, url=info.release_url: webbrowser.open(url))
+
+        buttons = tk.Frame(body, bg=CARD)
+        buttons.pack(pady=(18, 0))
+        if frozen:
+            ttk.Button(
+                buttons, text="Để sau", style="Ghost.TButton", command=self._close_prompt
+            ).pack(side="left", padx=(0, 8))
+            ttk.Button(
+                buttons,
+                text="Cập nhật ngay",
+                style="Primary.TButton",
+                command=lambda: self._accept_update(info),
+            ).pack(side="left")
+        else:
+            ttk.Button(
+                buttons, text="Đóng", style="Ghost.TButton", command=self._close_prompt
+            ).pack(side="left", padx=(0, 8))
+            ttk.Button(
+                buttons,
+                text="Mở trang Releases",
+                style="Primary.TButton",
+                command=lambda: self._open_release(info),
+            ).pack(side="left")
+
+        self._center_dialog(dialog)
+        dialog.grab_set()
+        dialog.focus_set()
+
+    def _open_release(self, info: updater.UpdateInfo) -> None:
+        self._close_prompt()
+        if info.release_url:
+            webbrowser.open(info.release_url)
+
+    def _accept_update(self, info: updater.UpdateInfo) -> None:
+        self._close_prompt()
+        self._start_download(info)
+
+    def _start_download(self, info: updater.UpdateInfo) -> None:
+        if self._update_download_running:
+            return
+
+        if self._downloaded_update is not None:
+            cached_version, cached_path = self._downloaded_update
+            if cached_version == info.version and cached_path.is_file():
+                self._confirm_restart(info, cached_path)
+                return
+
+        target_exe = Path(sys.executable)
+        if not updater.can_write_directory(target_exe.parent):
+            open_page = messagebox.askyesno(
+                "Không thể tự cập nhật",
+                "Thư mục chứa chương trình không cho phép ghi đè file exe.\n\n"
+                "Bạn có muốn mở trang Releases để tải bản mới thủ công không?",
+                parent=self.root,
+            )
+            if open_page and info.release_url:
+                webbrowser.open(info.release_url)
+            return
+
+        try:
+            work_dir = updater.make_update_work_dir(info.version)
+        except OSError as exc:
+            messagebox.showerror(
+                "Cập nhật thất bại",
+                f"Không thể tạo thư mục tải tạm.\n{exc}",
+                parent=self.root,
+            )
+            return
+
+        self._update_cancel_event = threading.Event()
+        self._update_download_running = True
+        self._set_update_button_busy(True, "Đang cập nhật...")
+        self._show_progress_dialog(info)
+        cancel_event = self._update_cancel_event
+
+        def on_progress(downloaded: int, total: int) -> None:
+            self._update_events.put(("download_progress", downloaded, total))
+
+        def worker() -> None:
+            try:
+                path = updater.download_update(
+                    info,
+                    work_dir,
+                    on_progress=on_progress,
+                    cancel_event=cancel_event,
+                )
+            except updater.UpdateCancelled:
+                self._update_events.put(("download_done", info, None, None, True))
+                return
+            except updater.UpdateError as exc:
+                self._update_events.put(("download_done", info, None, str(exc), False))
+                return
+            except Exception as exc:  # noqa: BLE001
+                self._update_events.put(
+                    ("download_done", info, None, f"Lỗi không xác định: {exc}", False)
+                )
+                return
+            self._update_events.put(("download_done", info, path, None, False))
+
+        threading.Thread(target=worker, name="update-download", daemon=True).start()
+
+    def _show_progress_dialog(self, info: updater.UpdateInfo) -> None:
+        self._close_progress_dialog()
+        dialog = tk.Toplevel(self.root)
+        self._progress_dialog = dialog
+        dialog.title("Đang cập nhật MIT Calculator")
+        dialog.configure(bg=CARD)
+        dialog.resizable(False, False)
+        dialog.transient(self.root)
+        dialog.protocol("WM_DELETE_WINDOW", self._cancel_download)
+
+        body = tk.Frame(dialog, bg=CARD)
+        body.pack(padx=26, pady=20)
+        tk.Label(
+            body,
+            text=f"Đang tải phiên bản v{info.version}...",
+            font=(FONT, 12, "bold"),
+            fg=TEXT,
+            bg=CARD,
+        ).pack(anchor="w")
+        tk.Label(
+            body,
+            text=f"Phiên bản hiện tại: v{__version__}",
+            font=(FONT, 9),
+            fg=MUTED,
+            bg=CARD,
+        ).pack(anchor="w", pady=(4, 0))
+        self._progress_bar = ttk.Progressbar(
+            body,
+            mode="determinate",
+            maximum=100.0,
+            length=380,
+            style="Accent.Horizontal.TProgressbar",
+        )
+        self._progress_bar.pack(fill="x", pady=(14, 6))
+        self._progress_label = tk.Label(
+            body, text="Chuẩn bị tải...", font=(FONT, 9), fg="#475569", bg=CARD
+        )
+        self._progress_label.pack(anchor="w")
+        self._cancel_button = ttk.Button(
+            body, text="Hủy", style="Ghost.TButton", command=self._cancel_download
+        )
+        self._cancel_button.pack(anchor="e", pady=(14, 0))
+
+        self._center_dialog(dialog)
+        dialog.grab_set()
+        dialog.focus_set()
+
+    def _update_download_progress(self, downloaded: int, total: int) -> None:
+        if not self._window_exists(self._progress_dialog):
+            return
+        percent = min(100.0, (downloaded / total) * 100.0) if total > 0 else 0.0
+        if self._progress_bar is not None:
+            self._progress_bar.configure(value=percent)
+        if self._progress_label is not None:
+            done_mb = format_vn(downloaded / (1024 * 1024), 1)
+            total_mb = format_vn(total / (1024 * 1024), 1)
+            self._progress_label.configure(
+                text=f"Đã tải {percent:.0f}%  ({done_mb} / {total_mb} MB)"
+            )
+
+    def _cancel_download(self) -> None:
+        if self._update_cancel_event is not None:
+            self._update_cancel_event.set()
+        if self._cancel_button is not None:
+            try:
+                self._cancel_button.configure(state="disabled", text="Đang hủy...")
+            except tk.TclError:
+                pass
+        if self._progress_label is not None:
+            try:
+                self._progress_label.configure(text="Đang hủy tải...")
+            except tk.TclError:
+                pass
+
+    def _close_progress_dialog(self) -> None:
+        dialog = self._progress_dialog
+        self._progress_dialog = None
+        self._progress_bar = None
+        self._progress_label = None
+        self._cancel_button = None
+        if self._window_exists(dialog):
+            try:
+                dialog.grab_release()
+            except tk.TclError:
+                pass
+            dialog.destroy()
+
+    def _finish_download(
+        self,
+        info: updater.UpdateInfo,
+        path: Path | None,
+        error: str | None,
+        cancelled: bool,
+    ) -> None:
+        self._update_download_running = False
+        self._update_cancel_event = None
+        self._close_progress_dialog()
+        self._set_update_button_busy(False)
+
+        if cancelled:
+            return
+        if error or path is None:
+            messagebox.showerror(
+                "Cập nhật thất bại",
+                f"Không thể tải bản cập nhật v{info.version}.\n"
+                f"{error or 'Không rõ nguyên nhân.'}\n\n"
+                "Bạn có thể thử lại hoặc tải thủ công từ trang Releases.",
+                parent=self.root,
+            )
+            return
+
+        downloaded = Path(path)
+        self._downloaded_update = (info.version, downloaded)
+        self._confirm_restart(info, downloaded)
+
+    def _confirm_restart(self, info: updater.UpdateInfo, downloaded_path: Path) -> None:
+        restart = messagebox.askyesno(
+            "Sẵn sàng cập nhật",
+            f"Đã tải và kiểm tra thành công phiên bản v{info.version}.\n\n"
+            "Khởi động lại MIT Calculator để áp dụng cập nhật?",
+            parent=self.root,
+        )
+        if not restart:
+            return
+
+        target_exe = Path(sys.executable)
+        try:
+            updater.start_update_install(
+                downloaded_path,
+                target_exe,
+                downloaded_path.parent,
+                parent_pid=os.getpid(),
+            )
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(
+                "Không thể cập nhật",
+                "Không thể khởi chạy tiến trình cập nhật.\n"
+                f"{exc}\n\nBạn có thể tải bản mới thủ công từ trang Releases.",
+                parent=self.root,
+            )
+            return
+
+        self._on_close()
 
 
 def main(argv: list[str] | None = None) -> int:

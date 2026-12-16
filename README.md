@@ -9,6 +9,7 @@
 - Di chuột trên biểu đồ để xem crosshair, thời điểm, nhiệt độ và giá trị các khoang.
 - Kéo chuột chọn vùng để zoom cả trục thời gian và trục nhiệt độ; nháy đúp hoặc nhấn `Esc` để xem toàn bộ.
 - Nhập **Hệ số** và **Số khoang yêu cầu**; tự động tính **Số phút đạt yêu cầu**, **Khối lượng** và bảng kết quả **theo từng ngày**.
+- Tự kiểm tra bản cập nhật mới trên GitHub Releases khi khởi động và hỏi người dùng trước khi tải, cài đặt bản mới.
 
 ## Hướng dẫn sử dụng
 
@@ -17,5 +18,6 @@
 3. Nhập **Hệ số** (ví dụ `2000`) và **Số khoang yêu cầu** (ví dụ `3`). Kết quả tổng và bảng theo từng ngày sẽ tự cập nhật.
 4. Di chuột lên biểu đồ để xem giá trị; kéo chuột để zoom; nháy đúp, nhấn `Esc` hoặc nút **Xem toàn bộ** để trở về ban đầu.
 5. Muốn đổi dữ liệu, chỉ cần nhập file Excel mới.
+6. Khi có bản mới, chương trình sẽ hỏi bạn có muốn cập nhật không. Chọn **Cập nhật ngay** để tải và khởi động lại; chọn **Để sau** để tiếp tục dùng bản hiện tại. Có thể kiểm tra lại bằng nút **Kiểm tra cập nhật**.
 
 File Excel cần có cột `Time` và các cột `C1`, `C2`, …

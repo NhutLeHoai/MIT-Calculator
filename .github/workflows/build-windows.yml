@@ -119,7 +119,10 @@ jobs:
       contents: write
 
     steps:
-      - name: Resolve release tag
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Resolve and verify release tag
         id: release_tag
         shell: bash
         env:
@@ -137,8 +140,22 @@ jobs:
             echo "::error::Không xác định được tag release."
             exit 1
           fi
+          if ! printf '%s' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::Tag release phải có dạng vX.Y.Z (ví dụ v1.1.0)."
+            exit 1
+          fi
+          version="$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' version.py | head -n 1)"
+          if [ -z "$version" ]; then
+            echo "::error::Không đọc được __version__ trong version.py."
+            exit 1
+          fi
+          if [ "v$version" != "$tag" ]; then
+            echo "::error::Tag $tag không khớp với __version__ = \"$version\" trong version.py."
+            exit 1
+          fi
           echo "name=$tag" >> "$GITHUB_OUTPUT"
-          echo "Tag release: \`$tag\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Tag release: \`$tag\` (version.py: \`$version\`)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Download EXE artifact
         uses: actions/download-artifact@v4
@@ -146,11 +163,46 @@ jobs:
           name: MIT-Calculator-Windows
           path: release-assets
 
-      - name: Prepare release asset
+      - name: Prepare release assets
         shell: bash
+        env:
+          VERSION: ${{ steps.release_tag.outputs.version }}
+          TAG: ${{ steps.release_tag.outputs.name }}
+          REPO: ${{ github.repository }}
         run: |
           cp "release-assets/MIT Calculator.exe" "MIT-Calculator.exe"
-          ls -lh "MIT-Calculator.exe"
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          exe = Path("MIT-Calculator.exe")
+          digest = hashlib.sha256()
+          with exe.open("rb") as handle:
+              for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                  digest.update(chunk)
+
+          version = os.environ["VERSION"]
+          tag = os.environ["TAG"]
+          repo = os.environ["REPO"]
+          manifest = {
+              "schema": 1,
+              "version": version,
+              "tag": tag,
+              "file": "MIT-Calculator.exe",
+              "url": f"https://github.com/{repo}/releases/download/{tag}/MIT-Calculator.exe",
+              "size": exe.stat().st_size,
+              "sha256": digest.hexdigest(),
+              "release_url": f"https://github.com/{repo}/releases/tag/{tag}",
+          }
+          Path("latest.json").write_text(
+              json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+              encoding="utf-8",
+          )
+          print(json.dumps(manifest, ensure_ascii=False, indent=2))
+          PY
+          ls -lh "MIT-Calculator.exe" "latest.json"
 
       - name: Create or update GitHub Release
         shell: bash
@@ -161,9 +213,9 @@ jobs:
           TARGET_SHA: ${{ github.sha }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "MIT-Calculator.exe" --clobber
+            gh release upload "$TAG" "MIT-Calculator.exe" "latest.json" --clobber
           else
-            gh release create "$TAG" "MIT-Calculator.exe" \
+            gh release create "$TAG" "MIT-Calculator.exe" "latest.json" \
               --title "MIT Calculator $TAG" \
               --target "$TARGET_SHA" \
               --generate-notes
@@ -171,5 +223,5 @@ jobs:
           release_url="$(gh release view "$TAG" --json url -q .url)"
           echo "### GitHub Release" >> "$GITHUB_STEP_SUMMARY"
           echo "- Tag: \`$TAG\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Asset: \`MIT-Calculator.exe\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Assets: \`MIT-Calculator.exe\`, \`latest.json\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- URL: $release_url" >> "$GITHUB_STEP_SUMMARY"
