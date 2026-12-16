@@ -156,6 +156,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ steps.release_tag.outputs.name }}
           TARGET_SHA: ${{ github.sha }}
         run: |
