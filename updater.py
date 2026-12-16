@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -31,6 +32,20 @@ DOWNLOAD_CHUNK_BYTES = 64 * 1024
 
 _VERSION_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+
+# Biến môi trường do PyInstaller / Tcl-Tk của tiến trình đang chạy tạo ra.
+# Không được truyền sang tiến trình mới, nếu không bootloader onefile sẽ dùng
+# lại thư mục _MEI cũ (đã bị xoá) và báo "Failed to load Python DLL".
+_BOOTSTRAP_ENV_NAMES = frozenset(
+    {
+        "_MEIPASS2",
+        "TCL_LIBRARY",
+        "TK_LIBRARY",
+        "TIX_LIBRARY",
+        "PYTHONHOME",
+        "PYTHONPATH",
+    }
+)
 
 
 class UpdateError(Exception):
@@ -240,6 +255,19 @@ def is_frozen_app() -> bool:
     return bool(getattr(sys, "frozen", False))
 
 
+def clean_launch_environment(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Bỏ các biến môi trường của PyInstaller/Tk trước khi khởi động lại exe mới."""
+
+    source = os.environ if env is None else env
+    cleaned: dict[str, str] = {}
+    for name, value in source.items():
+        upper = name.upper()
+        if upper.startswith("_PYI_") or upper in _BOOTSTRAP_ENV_NAMES:
+            continue
+        cleaned[name] = value
+    return cleaned
+
+
 def can_write_directory(directory: str | Path) -> bool:
     """Kiểm tra thư mục chứa exe có ghi được không (để thay thế khi cập nhật)."""
 
@@ -287,6 +315,15 @@ $Staged = %%STAGED%%
 $LogFile = %%LOG%%
 $WaitPid = %%PID%%
 $NoLaunch = %%NOLAUNCH%%
+
+# Không kế thừa biến môi trường của PyInstaller/Tk từ tiến trình cũ.
+$pyiVars = @(Get-ChildItem Env: | Where-Object { $_.Name -like '_PYI_*' } | Select-Object -ExpandProperty Name)
+foreach ($name in $pyiVars) {
+    Remove-Item -Path ("Env:" + $name) -ErrorAction SilentlyContinue
+}
+foreach ($name in @('_MEIPASS2', 'TCL_LIBRARY', 'TK_LIBRARY', 'TIX_LIBRARY', 'PYTHONHOME', 'PYTHONPATH')) {
+    Remove-Item -Path ("Env:" + $name) -ErrorAction SilentlyContinue
+}
 
 function Write-Log([string]$Message) {
     try {
@@ -406,6 +443,7 @@ def launch_update_helper(script_path: str | Path, work_dir: str | Path | None = 
             str(Path(script_path).resolve()),
         ],
         cwd=str(Path(work_dir).resolve()) if work_dir is not None else None,
+        env=clean_launch_environment(os.environ),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

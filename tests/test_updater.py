@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -93,6 +94,58 @@ class ManifestTests(unittest.TestCase):
         for not_dict in (None, [], "text", 123):
             with self.subTest(value=not_dict), self.assertRaises(updater.UpdateError):
                 updater.parse_manifest(not_dict)
+
+
+class LaunchEnvironmentTests(unittest.TestCase):
+    def test_clean_launch_environment_removes_pyinstaller_and_tk_vars(self) -> None:
+        env = {
+            "PATH": r"C:\Windows\System32",
+            "_PYI_ARCHIVE_FILE": r"C:\old\MIT Calculator.exe",
+            "_PYI_PARENT_PROCESS_LEVEL": "1",
+            "_PYI_APPLICATION_HOME_DIR": r"C:\old\_MEI123",
+            "_PYI_SPLASH_IPC": "1234",
+            "_MEIPASS2": r"C:\older\_MEI456",
+            "TCL_LIBRARY": r"C:\old\_MEI123\_tcl_data",
+            "TK_LIBRARY": r"C:\old\_MEI123\_tk_data",
+            "TIX_LIBRARY": r"C:\old\_MEI123\lib\tix8.4.3",
+            "PYTHONPATH": r"C:\somewhere",
+            "PYTHONHOME": r"C:\Python",
+            "KEEP_ME": "1",
+        }
+        cleaned = updater.clean_launch_environment(env)
+        self.assertEqual(cleaned, {"PATH": r"C:\Windows\System32", "KEEP_ME": "1"})
+
+    def test_launch_update_helper_passes_clean_environment(self) -> None:
+        polluted = {
+            "PATH": os.environ.get("PATH", r"C:\Windows\System32"),
+            "_PYI_ARCHIVE_FILE": r"C:\old\MIT Calculator.exe",
+            "_PYI_PARENT_PROCESS_LEVEL": "1",
+            "_PYI_APPLICATION_HOME_DIR": r"C:\old\_MEI123",
+            "TCL_LIBRARY": r"C:\old\_MEI123\_tcl_data",
+            "TK_LIBRARY": r"C:\old\_MEI123\_tk_data",
+            "KEEP_ME": "1",
+        }
+        with mock.patch.dict(os.environ, polluted, clear=True):
+            with mock.patch.object(updater.subprocess, "Popen") as popen:
+                updater.launch_update_helper(r"C:\temp\apply_update.ps1")
+        passed_env = popen.call_args.kwargs["env"]
+        self.assertEqual(passed_env.get("KEEP_ME"), "1")
+        self.assertFalse(any(key.upper().startswith("_PYI_") for key in passed_env))
+        self.assertNotIn("TCL_LIBRARY", passed_env)
+        self.assertNotIn("TK_LIBRARY", passed_env)
+
+    def test_script_contains_environment_cleanup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            target = base / "MIT Calculator.exe"
+            new_file = base / "new.exe"
+            target.write_bytes(b"old")
+            new_file.write_bytes(b"new")
+            script = updater.create_update_script(target, new_file, 1234, work_dir=base, no_launch=True)
+            content = script.read_text(encoding="utf-8-sig")
+            self.assertIn("_PYI_*", content)
+            self.assertIn("TCL_LIBRARY", content)
+            self.assertIn("TK_LIBRARY", content)
 
 
 class CheckUpdateTests(unittest.TestCase):
