@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import ctypes
 import sys
+import threading
 from ctypes import wintypes
-from typing import Any, Callable
+from typing import Any
 
 WM_DROPFILES = 0x0233
 GWLP_WNDPROC = -4
@@ -19,13 +20,17 @@ _WNDPROC = ctypes.WINFUNCTYPE(
 class FileDropTarget:
     """Đăng ký cửa sổ Tk nhận file kéo-thả (chỉ hoạt động trên Windows).
 
+    Hàm xử lý cửa sổ (WndProc) tuyệt đối không gọi Tk/Tcl: nó chỉ ghi đường dẫn
+    vào bộ đệm. Giao diện Tk sẽ lấy đường dẫn bằng :meth:`take_pending` trong
+    vòng lặp sự kiện bình thường. Gọi Tk từ trong WndProc của ctypes khi Tk đang
+    phát thông điệp Windows sẽ làm hỏng trạng thái GIL của Python.
+
     Trên hệ điều hành khác, đối tượng vẫn khởi tạo được nhưng không làm gì;
     người dùng vẫn có thể nhập file bằng nút chọn file.
     """
 
-    def __init__(self, root: Any, on_files: Callable[[list[str]], None]) -> None:
+    def __init__(self, root: Any) -> None:
         self._root = root
-        self._on_files = on_files
         self._supported = False
         self._hwnd: Any = None
         self._old_proc: Any = None
@@ -33,6 +38,8 @@ class FileDropTarget:
         self._set_long: Any = None
         self._call_proc: Any = None
         self._shell32: Any = None
+        self._pending: list[str] = []
+        self._lock = threading.Lock()
 
         if sys.platform != "win32":
             return
@@ -47,6 +54,16 @@ class FileDropTarget:
     @property
     def supported(self) -> bool:
         return self._supported
+
+    def take_pending(self) -> list[str]:
+        """Lấy (và xoá) các đường dẫn vừa được thả vào cửa sổ."""
+
+        with self._lock:
+            if not self._pending:
+                return []
+            paths = self._pending
+            self._pending = []
+            return paths
 
     def _setup(self) -> None:
         user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -92,8 +109,9 @@ class FileDropTarget:
                 try:
                     paths = self._extract_paths(wparam)
                     if paths:
-                        # Xử lý sau khi Windows giải phóng xong thông điệp kéo-thả.
-                        self._root.after(0, lambda files=paths: self._on_files(files))
+                        # Chỉ ghi bộ đệm, không gọi bất kỳ API Tk/Tcl nào ở đây.
+                        with self._lock:
+                            self._pending.extend(paths)
                 except Exception:  # noqa: BLE001
                     pass
                 return 0
@@ -142,6 +160,8 @@ class FileDropTarget:
                 self._set_long(self._hwnd, GWLP_WNDPROC, self._old_proc)
         except Exception:  # noqa: BLE001
             pass
+        with self._lock:
+            self._pending.clear()
         self._supported = False
         self._hwnd = None
         self._old_proc = None

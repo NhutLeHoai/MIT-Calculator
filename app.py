@@ -114,7 +114,7 @@ class AnalysisApp:
             self._bind_events()
             self._recalculate()
         self.root.update_idletasks()
-        self._drop_target = FileDropTarget(self.root, self._on_files_dropped)
+        self._drop_target = FileDropTarget(self.root)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
         self._poll_update_events()
@@ -955,6 +955,11 @@ class AnalysisApp:
             pass
 
     def _poll_update_events(self) -> None:
+        # WndProc kéo-thả chỉ ghi bộ đệm; xử lý file ở đây, trong luồng Tk bình thường.
+        if self._drop_target is not None:
+            dropped_paths = self._drop_target.take_pending()
+            if dropped_paths:
+                self._on_files_dropped(dropped_paths)
         try:
             while True:
                 event = self._update_events.get_nowait()
