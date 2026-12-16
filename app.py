@@ -131,7 +131,7 @@ class AnalysisApp:
         x = max(0, (screen_w - width) // 2)
         y = max(0, (screen_h - height) // 2 - 10)
         self.root.geometry(f"{width}x{height}+{x}+{y}")
-        self.root.minsize(1200, min(910, screen_h - 40))
+        self.root.minsize(1200, min(940, screen_h - 40))
         self.root.option_add("*Font", (FONT, 10))
 
     def _load_logo(self) -> None:
@@ -260,8 +260,8 @@ class AnalysisApp:
         )
         style.map(
             "Days.Treeview",
-            background=[("selected", ACCENT_SOFT)],
-            foreground=[("selected", ACCENT_DARK)],
+            background=[("selected", "#000000")],
+            foreground=[("selected", "#ffffff")],
         )
         style.configure(
             "Days.Treeview.Heading",
@@ -357,6 +357,72 @@ class AnalysisApp:
         )
         self._update_button.pack(side="right")
         self._refresh_update_button()
+
+    def _on_daily_press(self, event: Any) -> str | None:
+        """Bắt đầu chọn dòng trong bảng theo ngày; kéo chuột để chọn hàng loạt."""
+
+        self._daily_drag_anchor = None
+        row = self.daily_tree.identify_row(event.y)
+        if not row:
+            return None
+        # Shift/Ctrl-click: để Treeview tự xử lý chọn vùng / bật tắt từng dòng.
+        if int(getattr(event, "state", 0)) & 0x0005:
+            return None
+        self.daily_tree.selection_set(row)
+        self.daily_tree.focus(row)
+        self.daily_tree.focus_set()
+        self._daily_drag_anchor = row
+        return "break"
+
+    def _on_daily_motion(self, event: Any) -> str | None:
+        anchor = getattr(self, "_daily_drag_anchor", None)
+        if anchor is None:
+            return None
+        row = self.daily_tree.identify_row(event.y)
+        if not row:
+            return "break"
+        children = list(self.daily_tree.get_children())
+        if anchor not in children or row not in children:
+            return "break"
+        first, last = sorted((children.index(anchor), children.index(row)))
+        selected = tuple(children[first : last + 1])
+        if tuple(self.daily_tree.selection()) != selected:
+            self.daily_tree.selection_set(selected)
+            self.daily_tree.focus(row)
+        return "break"
+
+    def _on_daily_release(self, _event: Any) -> str | None:
+        if getattr(self, "_daily_drag_anchor", None) is not None:
+            self._daily_drag_anchor = None
+            return "break"
+        return None
+
+    def _select_all_daily(self, _event: Any = None) -> str:
+        children = self.daily_tree.get_children()
+        if children:
+            self.daily_tree.selection_set(children)
+            self.daily_tree.focus(children[-1])
+        self.daily_tree.focus_set()
+        return "break"
+
+    def _copy_daily_selection(self, _event: Any = None) -> str:
+        """Ctrl+C: sao chép các dòng đang chọn thành 2 cột Số phút và Khối lượng."""
+
+        selected = set(self.daily_tree.selection())
+        if not selected:
+            return "break"
+        lines: list[str] = []
+        for item_id in self.daily_tree.get_children():
+            if item_id not in selected:
+                continue
+            values = self.daily_tree.item(item_id, "values")
+            if len(values) >= 3:
+                lines.append(f"{values[1]}\t{values[2]}")
+        if lines:
+            self.root.clipboard_clear()
+            self.root.clipboard_append("\n".join(lines))
+            self.root.update_idletasks()
+        return "break"
 
     def _build_empty_state(self, parent: tk.Frame) -> None:
         card = tk.Frame(parent, bg=CARD, highlightthickness=1, highlightbackground=BORDER)
@@ -664,15 +730,23 @@ class AnalysisApp:
         table_wrap.grid_rowconfigure(0, weight=1)
         table_wrap.grid_columnconfigure(0, weight=1)
 
+        self._daily_drag_anchor: str | None = None
         self.daily_tree = ttk.Treeview(
             table_wrap,
             columns=("day", "minutes", "mass"),
             show="headings",
             style="Days.Treeview",
             height=min(max(len(self._days), 1), max_visible_rows),
-            selectmode="none",
-            takefocus=0,
+            selectmode="extended",
+            takefocus=True,
         )
+        self.daily_tree.bind("<ButtonPress-1>", self._on_daily_press)
+        self.daily_tree.bind("<B1-Motion>", self._on_daily_motion)
+        self.daily_tree.bind("<ButtonRelease-1>", self._on_daily_release)
+        self.daily_tree.bind("<Control-c>", self._copy_daily_selection)
+        self.daily_tree.bind("<Control-C>", self._copy_daily_selection)
+        self.daily_tree.bind("<Control-a>", self._select_all_daily)
+        self.daily_tree.bind("<Control-A>", self._select_all_daily)
         self.daily_tree.heading("day", text="Ngày", anchor="w")
         self.daily_tree.heading("minutes", text="Số phút", anchor="e")
         self.daily_tree.heading("mass", text="Khối lượng", anchor="e")
@@ -719,6 +793,17 @@ class AnalysisApp:
             bg=CARD,
         )
         self.daily_total_label.pack(side="right")
+
+        tk.Label(
+            inner,
+            text="Kéo chọn dòng  •  Ctrl+A chọn tất cả  •  Ctrl+C copy Số phút & Khối lượng",
+            font=(FONT, 8),
+            fg="#94a3b8",
+            bg=CARD,
+            anchor="w",
+            justify="left",
+            wraplength=306,
+        ).pack(fill="x", pady=(4, 0))
 
     # --------------------------------------------------------------- nhập dữ liệu
     def _choose_file(self) -> None:
