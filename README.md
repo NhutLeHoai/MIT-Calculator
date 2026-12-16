@@ -1,7 +1,5 @@
 # MIT Calculator
 
-**MIT Calculator** là chương trình desktop viết bằng Python, dựng giao diện bằng **Tkinter** và vẽ biểu đồ bằng **Matplotlib**, phân tích dữ liệu nhiệt độ từ file Excel do người dùng nhập vào. Biểu tượng cửa sổ và logo ở đầu chương trình lấy từ file `Icon.png` đặt cạnh `app.py`.
-
 ## Tính năng
 
 - Khi mở chương trình chưa có sẵn dữ liệu. Người dùng nhập file bằng cách **kéo & thả file Excel** vào cửa sổ hoặc nhấn nút **Nhập dữ liệu** / **Chọn file Excel**; có thể nhập file mới bất cứ lúc nào.
@@ -29,15 +27,6 @@ Với file mẫu hiện tại, `Hệ số = 2000`, `Số khoang yêu cầu = 3` 
 - Khối lượng: **137.900,00**
 
 Ngưỡng `60°C` nằm ở hằng số `THRESHOLD_C` trong `core.py`.
-
-## Cài đặt và chạy
-
-Yêu cầu: Python 3.10 trở lên (đã kiểm tra với Python 3.15 trên Windows). Tkinter có sẵn trong bản Python Windows; trên Linux cần cài thêm gói `python3-tk` của hệ thống.
-
-```powershell
-python -m pip install -r requirements.txt
-python app.py
-```
 
 Khi mở lên, chương trình ở trạng thái chưa có dữ liệu. Nhập dữ liệu bằng một trong các cách:
 
