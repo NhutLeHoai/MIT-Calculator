@@ -419,6 +419,8 @@ class TemperatureChart:
         self._background = self.canvas.copy_from_bbox(self.ax.bbox)
         if self._crosshair_visible:
             self._blit_crosshair()
+        elif self._drag_rect is not None and self._drag_rect.get_visible():
+            self._blit_drag_preview()
 
     def _blit_crosshair(self) -> None:
         if self._background is None:
@@ -428,6 +430,21 @@ class TemperatureChart:
             if artist.get_visible():
                 self.ax.draw_artist(artist)
         self.canvas.blit(self.ax.bbox)
+
+    def _blit_drag_preview(self) -> None:
+        """Vẽ lại mỗi khung chọn khi kéo chuột mà không vẽ lại toàn bộ biểu đồ."""
+
+        if self._background is None:
+            return
+        self.canvas.restore_region(self._background)
+        if self._drag_rect is not None and self._drag_rect.get_visible():
+            self.ax.draw_artist(self._drag_rect)
+        self.canvas.blit(self.ax.bbox)
+
+    def _restore_plot_background(self) -> None:
+        if self._background is not None:
+            self.canvas.restore_region(self._background)
+            self.canvas.blit(self.ax.bbox)
 
     def _nearest_sample_index(self, x: float) -> int:
         index = bisect.bisect_left(self._raw_x_list, x)
@@ -574,6 +591,10 @@ class TemperatureChart:
             width = max(right - left, 1e-9)
             height = max(top - bottom, 1e-9)
 
+            if self._background is None:
+                # Trường hợp hiếm: chưa có ảnh nền thì vẽ một lần để tạo ảnh nền.
+                self.canvas.draw()
+
             if self._drag_rect is None:
                 self._drag_rect = Rectangle(
                     (left, bottom),
@@ -584,12 +605,14 @@ class TemperatureChart:
                     linewidth=1.1,
                     linestyle=(0, (4, 3)),
                     zorder=8,
+                    animated=True,
+                    visible=False,
                 )
                 self.ax.add_patch(self._drag_rect)
-            else:
-                self._drag_rect.set_bounds(left, bottom, width, height)
-                self._drag_rect.set_visible(True)
-            self.canvas.draw_idle()
+            self._drag_rect.set_bounds(left, bottom, width, height)
+            self._drag_rect.set_visible(True)
+            # Chỉ blit khung chọn đè lên ảnh nền (nhanh hơn nhiều so với draw_idle).
+            self._blit_drag_preview()
             return
 
         if event.inaxes is not self.ax:
@@ -626,14 +649,16 @@ class TemperatureChart:
             end_xdata, end_ydata = start_xdata, start_ydata
 
         moved = max(abs(end_px - start_px), abs(end_py - start_py))
+        had_preview = self._drag_rect is not None
         self._cancel_drag()
 
         if moved >= _DRAG_THRESHOLD_PX:
             x_left, x_right = sorted((start_xdata, end_xdata))
             y_bottom, y_top = sorted((start_ydata, end_ydata))
             self._zoom_to_range(x_left, x_right, y_bottom, y_top)
-        else:
-            self.canvas.draw_idle()
+        elif had_preview:
+            # Xoá khung chọn bằng ảnh nền đã lưu, không cần vẽ lại biểu đồ.
+            self._restore_plot_background()
 
     @staticmethod
     def _expand_span(
