@@ -63,10 +63,6 @@ def _resource_dir() -> Path:
 
 ICON_PATH = _resource_dir() / "Icon.png"
 
-DEFAULT_READOUT = "Di chuột trên biểu đồ để xem giá trị thời gian và nhiệt độ."
-DEFAULT_READOUT_VALUES = "Giá trị C1 … C11 tại mẫu gần nhất sẽ hiển thị ở đây."
-
-
 def _selected_chambers_text(names: tuple[str, ...], total: int) -> str:
     if len(names) == 1:
         return f"Khoang đang xét: {names[0]} (khoang cuối)"
@@ -99,7 +95,6 @@ class AnalysisApp:
         self._available_update: updater.UpdateInfo | None = None
         self._downloaded_update: tuple[str, Path] | None = None
         self._update_cancel_event: threading.Event | None = None
-        self._update_button: ttk.Button | None = None
         self._prompt_dialog: tk.Toplevel | None = None
         self._progress_dialog: tk.Toplevel | None = None
         self._progress_bar: ttk.Progressbar | None = None
@@ -131,7 +126,7 @@ class AnalysisApp:
         x = max(0, (screen_w - width) // 2)
         y = max(0, (screen_h - height) // 2 - 10)
         self.root.geometry(f"{width}x{height}+{x}+{y}")
-        self.root.minsize(1200, min(940, screen_h - 40))
+        self.root.minsize(1200, min(800, screen_h - 40))
         self.root.option_add("*Font", (FONT, 10))
 
     def _load_logo(self) -> None:
@@ -320,17 +315,12 @@ class AnalysisApp:
         ).pack(anchor="w")
 
         if self.dataset is None or self.file_path is None:
-            info = (
-                "Phân tích nhiệt độ khoang   •   Chưa có dữ liệu   •   "
-                "Kéo & thả file Excel hoặc nhấn Nhập dữ liệu"
-            )
+            info = "Chưa có dữ liệu   •   Kéo & thả file Excel hoặc nhấn Nhập dữ liệu"
         else:
             first = self.dataset.timestamps[0]
             last = self.dataset.timestamps[-1]
             info = (
-                f"Phân tích nhiệt độ khoang   •   {self.file_path.name}"
-                f"   •   {format_minutes_vn(self.dataset.sample_count)} mẫu"
-                f"   •   {first:%d/%m/%Y %H:%M} – {last:%d/%m/%Y %H:%M}"
+                f"{first:%d/%m/%Y %H:%M} – {last:%d/%m/%Y %H:%M}"
                 f"   •   {self.max_chambers} khoang (C1–C{self.max_chambers})"
             )
             if self.dataset.skipped_rows:
@@ -349,14 +339,6 @@ class AnalysisApp:
             style="Primary.TButton",
             command=self._choose_file,
         ).pack(side="right", padx=(12, 0))
-        self._update_button = ttk.Button(
-            inner,
-            text="Kiểm tra cập nhật",
-            style="Ghost.TButton",
-            command=self._manual_check_updates,
-        )
-        self._update_button.pack(side="right")
-        self._refresh_update_button()
 
     def _on_daily_press(self, event: Any) -> str | None:
         """Bắt đầu chọn dòng trong bảng theo ngày; kéo chuột để chọn hàng loạt."""
@@ -519,32 +501,9 @@ class AnalysisApp:
         ).grid(row=0, column=1, sticky="e", padx=(12, 0))
 
         holder = tk.Frame(card, bg=CARD)
-        holder.grid(row=1, column=0, sticky="nsew", padx=4, pady=(0, 0))
-        self.chart = TemperatureChart(holder, self.dataset, on_hover=self._on_hover)
+        holder.grid(row=1, column=0, sticky="nsew", padx=4, pady=(0, 10))
+        self.chart = TemperatureChart(holder, self.dataset)
         self.chart.widget.pack(fill="both", expand=True)
-
-        readout = tk.Frame(card, bg=SOFT_BG, highlightthickness=1, highlightbackground="#e2e8f0")
-        readout.grid(row=2, column=0, sticky="ew", padx=14, pady=(2, 14))
-        self.readout_main = tk.Label(
-            readout,
-            text=DEFAULT_READOUT,
-            font=(FONT_MONO, 9),
-            fg=MUTED,
-            bg=SOFT_BG,
-            anchor="w",
-            justify="left",
-        )
-        self.readout_main.pack(fill="x", padx=12, pady=(7, 1))
-        self.readout_values = tk.Label(
-            readout,
-            text=DEFAULT_READOUT_VALUES,
-            font=(FONT_MONO, 9),
-            fg=MUTED,
-            bg=SOFT_BG,
-            anchor="w",
-            justify="left",
-        )
-        self.readout_values.pack(fill="x", padx=12, pady=(0, 7))
 
     def _make_card(
         self,
@@ -650,68 +609,6 @@ class AnalysisApp:
             padx=8,
             pady=5,
         )
-
-        # ---- Kết quả ---------------------------------------------------------
-        inner = self._make_card(sidebar, "Kết quả", "Tự động cập nhật", badge="neutral")
-
-        minutes_box = tk.Frame(
-            inner, bg=SOFT_BG, highlightthickness=1, highlightbackground="#e2e8f0"
-        )
-        minutes_box.pack(fill="x", pady=(9, 7))
-        tk.Label(
-            minutes_box,
-            text="SỐ PHÚT ĐẠT YÊU CẦU",
-            font=(FONT, 8, "bold"),
-            fg=MUTED,
-            bg=SOFT_BG,
-        ).pack(anchor="w", padx=12, pady=(8, 0))
-        row = tk.Frame(minutes_box, bg=SOFT_BG)
-        row.pack(fill="x", padx=12, pady=(0, 7))
-        self.minutes_value = tk.Label(
-            row,
-            text="—",
-            font=(FONT, 27, "bold"),
-            fg=TEXT,
-            bg=SOFT_BG,
-        )
-        self.minutes_value.pack(side="left")
-        tk.Label(
-            row,
-            text="phút",
-            font=(FONT, 10),
-            fg=MUTED,
-            bg=SOFT_BG,
-        ).pack(side="left", anchor="s", padx=(7, 0), pady=(0, 7))
-
-        mass_box = tk.Frame(inner, bg=ACCENT)
-        mass_box.pack(fill="x", pady=(0, 0))
-        tk.Label(
-            mass_box,
-            text="KHỐI LƯỢNG",
-            font=(FONT, 8, "bold"),
-            fg="#ccfbf1",
-            bg=ACCENT,
-        ).pack(anchor="w", padx=12, pady=(8, 0))
-        self.mass_value = tk.Label(
-            mass_box,
-            text="—",
-            font=(FONT, 27, "bold"),
-            fg="#ffffff",
-            bg=ACCENT,
-        )
-        self.mass_value.pack(anchor="w", padx=12, pady=(0, 8))
-
-        self.formula_label = tk.Label(
-            inner,
-            text="",
-            font=(FONT_MONO, 9),
-            fg="#475569",
-            bg=CARD,
-            anchor="w",
-            justify="left",
-            wraplength=304,
-        )
-        self.formula_label.pack(fill="x", pady=(7, 0))
 
         # ---- Theo từng ngày --------------------------------------------------
         self._days = sorted({timestamp.date() for timestamp in self.dataset.timestamps})
@@ -916,12 +813,6 @@ class AnalysisApp:
 
         minutes = count_qualifying_minutes(self.dataset, n, THRESHOLD_C)
         mass = calculate_mass(coefficient, minutes)
-        self.minutes_value.configure(text=format_minutes_vn(minutes))
-        self.mass_value.configure(text=format_vn(mass, 2))
-        coefficient_text = format_vn(coefficient, 3, trim=True)
-        self.formula_label.configure(
-            text=f"{coefficient_text} × {format_minutes_vn(minutes)} / 60 = {format_vn(mass, 2)}"
-        )
         daily_rows = daily_breakdown(self.dataset, n, coefficient, THRESHOLD_C)
         self._update_daily_table(daily_rows, minutes, mass)
 
@@ -965,38 +856,11 @@ class AnalysisApp:
             self.error_label.pack_forget()
 
     def _clear_results(self) -> None:
-        self.minutes_value.configure(text="—")
-        self.mass_value.configure(text="—")
-        self.formula_label.configure(text="—")
         self._update_daily_table(None)
 
     def _reset_view(self) -> None:
         if self.chart is not None:
             self.chart.reset_view()
-
-    # --------------------------------------------------------------- crosshair
-    def _on_hover(self, info: dict[str, Any] | None) -> None:
-        if info is None:
-            self.readout_main.configure(text=DEFAULT_READOUT, fg=MUTED)
-            self.readout_values.configure(text=DEFAULT_READOUT_VALUES, fg=MUTED)
-            return
-
-        names: tuple[str, ...] = info["names"]
-        values: tuple[float, ...] = info["values"]
-        nearest: int = info["nearest"]
-        timestamp = info["time"]
-        cursor_y = float(info["cursor_y"])
-
-        main_text = (
-            f"Thời điểm: {timestamp:%d/%m/%Y %H:%M:%S}     "
-            f"Y tại con trỏ: {format_vn(cursor_y, 1)}°C     "
-            f"Gần nhất: {names[nearest]} = {format_vn(values[nearest], 1)}°C"
-        )
-        values_text = "   ".join(
-            f"{name} {format_vn(value, 1)}" for name, value in zip(names, values)
-        )
-        self.readout_main.configure(text=main_text, fg=TEXT)
-        self.readout_values.configure(text=values_text, fg="#334155")
 
     # --------------------------------------------------------------- cập nhật
     @staticmethod
@@ -1007,37 +871,6 @@ class AnalysisApp:
             return bool(window.winfo_exists())
         except tk.TclError:
             return False
-
-    def _refresh_update_button(self) -> None:
-        button = self._update_button
-        if button is None:
-            return
-        try:
-            if self._available_update is not None:
-                button.configure(text=f"Cập nhật v{self._available_update.version}")
-            else:
-                button.configure(text="Kiểm tra cập nhật")
-        except tk.TclError:
-            pass
-
-    def _set_update_button_busy(self, busy: bool, text: str | None = None) -> None:
-        button = self._update_button
-        if button is None:
-            return
-        try:
-            if busy:
-                if text is None:
-                    text = (
-                        f"Cập nhật v{self._available_update.version}"
-                        if self._available_update is not None
-                        else "Kiểm tra cập nhật"
-                    )
-                button.configure(state="disabled", text=text)
-            else:
-                button.configure(state="normal")
-                self._refresh_update_button()
-        except tk.TclError:
-            pass
 
     def _poll_update_events(self) -> None:
         # WndProc kéo-thả chỉ ghi bộ đệm; xử lý file ở đây, trong luồng Tk bình thường.
@@ -1057,68 +890,29 @@ class AnalysisApp:
             pass
 
     def _auto_check_updates(self) -> None:
-        if (
-            self._update_check_running
-            or self._update_download_running
-            or self._available_update is not None
-        ):
+        if self._update_check_running or self._update_download_running:
             return
-        self._start_update_check(silent=True)
-
-    def _manual_check_updates(self) -> None:
-        if self._window_exists(self._progress_dialog):
-            self._progress_dialog.lift()
-            return
-        if self._window_exists(self._prompt_dialog):
-            self._prompt_dialog.lift()
-            return
-        if self._available_update is not None:
-            self._prompt_update(self._available_update)
-            return
-        if self._update_check_running:
-            return
-        self._start_update_check(silent=False)
-
-    def _start_update_check(self, silent: bool) -> None:
         self._update_check_running = True
-        self._set_update_button_busy(True, None if silent else "Đang kiểm tra...")
 
         def worker() -> None:
             try:
                 updater.cleanup_stale_update_dirs()
                 info = updater.check_for_update(__version__)
-            except updater.UpdateError as exc:
-                self._update_events.put(("check_done", silent, None, str(exc)))
+            except Exception:  # noqa: BLE001 - kiểm tra tự động lỗi thì bỏ qua
+                self._update_events.put(("check_done", None, True))
                 return
-            except Exception as exc:  # noqa: BLE001
-                self._update_events.put(("check_done", silent, None, f"Lỗi không xác định: {exc}"))
-                return
-            self._update_events.put(("check_done", silent, info, None))
+            self._update_events.put(("check_done", info, False))
 
         threading.Thread(target=worker, name="update-check", daemon=True).start()
 
     def _handle_update_event(self, event: tuple[Any, ...]) -> None:
         kind = event[0]
         if kind == "check_done":
-            _, silent, info, error = event
+            _, info, failed = event
             self._update_check_running = False
-            self._set_update_button_busy(False)
-            if error:
-                if not silent:
-                    messagebox.showwarning("Kiểm tra cập nhật", str(error), parent=self.root)
-                return
-            if info is None:
-                self._available_update = None
-                self._refresh_update_button()
-                if not silent:
-                    messagebox.showinfo(
-                        "Kiểm tra cập nhật",
-                        f"Bạn đang dùng phiên bản mới nhất (v{__version__}).",
-                        parent=self.root,
-                    )
+            if failed or info is None:
                 return
             self._available_update = info
-            self._refresh_update_button()
             self._prompt_update(info)
         elif kind == "download_progress":
             _, downloaded, total = event
@@ -1268,7 +1062,6 @@ class AnalysisApp:
 
         self._update_cancel_event = threading.Event()
         self._update_download_running = True
-        self._set_update_button_busy(True, "Đang cập nhật...")
         self._show_progress_dialog(info)
         cancel_event = self._update_cancel_event
 
@@ -1395,7 +1188,6 @@ class AnalysisApp:
         self._update_download_running = False
         self._update_cancel_event = None
         self._close_progress_dialog()
-        self._set_update_button_busy(False)
 
         if cancelled:
             return
