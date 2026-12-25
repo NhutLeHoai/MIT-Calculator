@@ -151,10 +151,9 @@ class ParsingAndFormattingTests(unittest.TestCase):
         self.assertEqual(parse_coefficient("2000"), 2000.0)
         self.assertEqual(parse_coefficient(" 1500,5 "), 1500.5)
         self.assertEqual(parse_coefficient("1500.5"), 1500.5)
-        self.assertEqual(parse_coefficient("2.000"), 2000.0)
-        self.assertEqual(parse_coefficient("1.500,5"), 1500.5)
-        self.assertEqual(parse_coefficient("1.234.567"), 1234567.0)
-        for bad in ("", "abc", "0", "-5", "1.2.3", "1,2,3", "nan", "inf"):
+        self.assertEqual(parse_coefficient("2.000"), 2.0)
+        self.assertEqual(parse_coefficient("0.125"), 0.125)
+        for bad in ("", "abc", "0", "-5", "1.2.3", "1,2,3", "1.500,5", "nan", "inf"):
             with self.subTest(text=bad), self.assertRaises(ValueError):
                 parse_coefficient(bad)
 
@@ -164,11 +163,11 @@ class ParsingAndFormattingTests(unittest.TestCase):
             with self.subTest(text=bad), self.assertRaises(ValueError):
                 parse_chamber_count(bad, 11)
 
-    def test_vietnamese_number_format(self) -> None:
-        self.assertEqual(format_minutes_vn(4137), "4.137")
-        self.assertEqual(format_vn(137900, 2), "137.900,00")
-        self.assertEqual(format_vn(2000, 3, trim=True), "2.000")
-        self.assertEqual(format_vn(1500.5, 3, trim=True), "1.500,5")
+    def test_number_format(self) -> None:
+        self.assertEqual(format_minutes_vn(4137), "4137")
+        self.assertEqual(format_vn(137900, 2), "137900.00")
+        self.assertEqual(format_vn(2000, 3, trim=True), "2000")
+        self.assertEqual(format_vn(1500.5, 3, trim=True), "1500.5")
 
 
 class LoaderTests(unittest.TestCase):

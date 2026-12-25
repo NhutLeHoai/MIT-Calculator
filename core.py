@@ -312,23 +312,16 @@ def calculate_mass(coefficient: float, minutes: int, period_minutes: float = PER
 
 
 def parse_coefficient(text: str) -> float:
-    """Đọc hệ số theo cách viết Việt Nam: 2.000 = 2000; 1.500,5 = 1500,5."""
+    """Đọc hệ số: dấu thập phân là dấu chấm, không dùng dấu phân cách nghìn."""
 
     cleaned = text.strip().replace(" ", "").replace("_", "")
     if not cleaned:
         raise ValueError("Vui lòng nhập hệ số.")
 
-    invalid_message = "Hệ số không hợp lệ. Ví dụ hợp lệ: 2000 hoặc 1.500,5."
-    if "," in cleaned:
-        if re.fullmatch(r"[+-]?\d{1,3}(\.\d{3})+,\d+", cleaned):  # 1.500,5
-            normalized = cleaned.replace(".", "").replace(",", ".")
-        elif re.fullmatch(r"[+-]?\d+,\d+", cleaned):  # 1500,5
-            normalized = cleaned.replace(",", ".")
-        else:
-            raise ValueError(invalid_message)
-    elif re.fullmatch(r"[+-]?\d{1,3}(\.\d{3})+", cleaned):  # 2.000
-        normalized = cleaned.replace(".", "")
-    elif cleaned.count(".") <= 1:
+    invalid_message = "Hệ số không hợp lệ. Ví dụ hợp lệ: 2000 hoặc 1500.5."
+    if cleaned.count(",") == 1 and "." not in cleaned:
+        normalized = cleaned.replace(",", ".")
+    elif cleaned.count(".") <= 1 and "," not in cleaned:
         normalized = cleaned
     else:
         raise ValueError(invalid_message)
@@ -358,14 +351,13 @@ def parse_chamber_count(text: str, max_count: int) -> int:
 
 
 def format_vn(value: float, decimals: int = 2, trim: bool = False) -> str:
-    """Định dạng số kiểu Việt Nam: 1.234,56."""
+    """Định dạng số: không phân cách nghìn, dấu thập phân là dấu chấm (vd. 1234.56)."""
 
-    text = f"{float(value):,.{decimals}f}"
-    text = text.replace(",", "\0").replace(".", ",").replace("\0", ".")
-    if trim and "," in text:
-        text = text.rstrip("0").rstrip(",")
+    text = f"{float(value):.{decimals}f}"
+    if trim and "." in text:
+        text = text.rstrip("0").rstrip(".")
     return text
 
 
 def format_minutes_vn(minutes: int) -> str:
-    return f"{int(minutes):,}".replace(",", ".")
+    return str(int(minutes))
